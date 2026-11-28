@@ -3773,9 +3773,13 @@ button.inbox-check-name.link:hover {
   flex-wrap: wrap;
 }
 
+/* Wraps inside its own share of the row. Left at nowrap, the sentence ran on
+   under the buttons beside it. The basis is what makes the buttons wrap below
+   it on a narrow row, rather than the sentence going one word per line. */
 .inbox-desk-actions > .inbox-when {
-  flex: 1;
+  flex: 1 1 16em;
   min-width: 0;
+  white-space: normal;
 }
 
 .inbox-method {
