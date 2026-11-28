@@ -4,8 +4,9 @@
  * Every action in GitView types its command into the repository's shell rather
  * than running it behind the UI, which means a file path with a space in it and
  * a commit message with an apostrophe both have to survive the trip through
- * whatever shell is open. That shell is PowerShell on this machine and could be
- * a POSIX one elsewhere, so the quoting is chosen from what `app_info` reports.
+ * whatever shell is open. That shell is Windows PowerShell on this machine and
+ * could be PowerShell 7 or a POSIX one elsewhere, so the quoting is chosen from
+ * what `app_info` reports.
  *
  * The Decision Log records the other half of this problem: a PowerShell
  * here-string handed to `git commit -m` as an argument got word-split by PS 5.1.
@@ -15,7 +16,8 @@
 
 import type { InboxItem, MergeMethod, Operation } from "./types";
 
-export type ShellKind = "powershell" | "posix";
+/** `powershell` is Windows PowerShell 5.1, and `pwsh` is PowerShell 7. */
+export type ShellKind = "powershell" | "pwsh" | "posix";
 
 /** Every character PowerShell treats as a single quote: ASCII and U+2018 to U+201B. */
 const SINGLE_QUOTES = /['‘’‚‛]/g;
@@ -23,11 +25,54 @@ const SINGLE_QUOTES = /['‘’‚‛]/g;
 export function shellKind(shellPath: string | undefined): ShellKind {
   if (!shellPath) return "powershell";
   const name = shellPath.split(/[\\/]/).pop()?.toLowerCase() ?? "";
-  return name.startsWith("pwsh") || name.startsWith("powershell") ? "powershell" : "posix";
+  if (name.startsWith("pwsh")) return "pwsh";
+  return name.startsWith("powershell") ? "powershell" : "posix";
 }
 
 /**
- * One argument, quoted so the shell hands git exactly the text given.
+ * A string the shell reads back as exactly the text given, which is what a
+ * cmdlet receives. A program's argument goes through `quote`.
+ */
+export function literal(value: string, kind: ShellKind): string {
+  // POSIX has no escape inside single quotes: close, emit a literal, reopen.
+  if (kind === "posix") return `'${value.split("'").join("'\\''")}'`;
+  // A single-quoted PowerShell string expands nothing at all. The only
+  // characters with meaning inside one are the quotes, and there are four
+  // more than the ASCII one: PowerShell's tokenizer reads U+2018 to U+201B
+  // as a single quote too. A file, branch or issue title with a typographic
+  // apostrophe in it closed the string early, and whatever followed ran as
+  // the next statement. Each one doubles with itself, which is how the
+  // tokenizer reads a literal one back.
+  return `'${value.replace(SINGLE_QUOTES, "$&$&")}'`;
+}
+
+/**
+ * What Windows PowerShell 5.1 has to be handed for a program to receive `value`.
+ *
+ * It copies a string onto the program's command line without escaping it, so
+ * `Revert "Add a thing"` arrived as three arguments. The program's runtime
+ * reads `\"` as a literal quote, and a backslash ahead of one needs doubling.
+ *
+ * 5.1 also adds the surrounding quotes itself, and only when some whitespace has
+ * an even number of `"` before it, escaped ones included. It leaves the
+ * backslashes at the end alone, where they would escape its closing quote, so
+ * those double too. A value whose every space sits after an odd number, `"two
+ * words"` for one, gets no quotes and splits. One space added at the end, or at
+ * the start when the quotes do not pair, makes 5.1 add them. git trims it off a
+ * commit message.
+ */
+function windowsPowerShellArgument(value: string): string {
+  let arg = value.replace(/(\\*)"/g, '$1$1\\"');
+  if (!/\s/.test(arg)) return arg;
+  const between = arg.split('"');
+  if (!between.some((part, i) => i % 2 === 0 && /\s/.test(part))) {
+    arg = between.length % 2 === 1 ? `${arg} ` : ` ${arg}`;
+  }
+  return arg.replace(/\\+$/, "$&$&");
+}
+
+/**
+ * One argument, quoted so the shell hands a program exactly the text given.
  *
  * PowerShell drops a zero-length argument on its way to a native command
  * rather than passing it through, so `gh issue create --body ''` reaches gh as
@@ -37,19 +82,8 @@ export function shellKind(shellPath: string | undefined): ShellKind {
  * unaccompanied `""` back to empty before gh reads it.
  */
 export function quote(value: string, kind: ShellKind): string {
-  if (kind === "powershell") {
-    if (value === "") return '\'""\'';
-    // A single-quoted PowerShell string expands nothing at all. The only
-    // characters with meaning inside one are the quotes, and there are four
-    // more than the ASCII one: PowerShell's tokenizer reads U+2018 to U+201B
-    // as a single quote too. A file, branch or issue title with a typographic
-    // apostrophe in it closed the string early, and whatever followed ran as
-    // the next statement. Each one doubles with itself, which is how the
-    // tokenizer reads a literal one back.
-    return `'${value.replace(SINGLE_QUOTES, "$&$&")}'`;
-  }
-  // POSIX has no escape inside single quotes: close, emit a literal, reopen.
-  return `'${value.split("'").join("'\\''")}'`;
+  if (value === "" && kind !== "posix") return '\'""\'';
+  return literal(kind === "powershell" ? windowsPowerShellArgument(value) : value, kind);
 }
 
 /**
@@ -315,7 +349,7 @@ export function rerunCommand(runId: number): string {
  */
 export function fixIssueCommand(number: number, title: string, kind: ShellKind): string {
   const prompt = `Fix issue #${number}: ${title}. Read it with gh issue view ${number} for the full description and comments.`;
-  return claudeCommandFor(prompt, kind);
+  return `claude ${quote(prompt, kind)}`;
 }
 
 /**
@@ -340,19 +374,7 @@ export function fixChecksCommand(
   ]
     .filter(Boolean)
     .join(" ");
-  return claudeCommandFor(prompt, kind);
-}
-
-/**
- * `claude` with a seeded prompt.
- *
- * PowerShell 5.1 does not escape a double quote on its way to a native program,
- * so a title like `Revert "Add a thing"` reached claude as three arguments. It
- * is prose in a prompt, so a single quote says the same thing and arrives whole.
- */
-function claudeCommandFor(prompt: string, kind: ShellKind): string {
-  const safe = kind === "powershell" ? prompt.replace(/"/g, "'") : prompt;
-  return `claude ${quote(safe, kind)}`;
+  return `claude ${quote(prompt, kind)}`;
 }
 
 /**
@@ -363,7 +385,7 @@ function claudeCommandFor(prompt: string, kind: ShellKind): string {
  * desktop without saying how would be the only one in the app that does.
  */
 export function openUrlCommand(url: string, kind: ShellKind): string {
-  return kind === "powershell" ? `Start-Process ${quote(url, kind)}` : `open ${quote(url, kind)}`;
+  return kind === "posix" ? `open ${literal(url, kind)}` : `Start-Process ${literal(url, kind)}`;
 }
 
 /**
@@ -376,7 +398,7 @@ export function openUrlCommand(url: string, kind: ShellKind): string {
  * the same forward slashes: PowerShell takes them.
  */
 export function openFileCommand(path: string, kind: ShellKind): string {
-  return kind === "powershell" ? `Invoke-Item ${quote(path, kind)}` : `open ${quote(path, kind)}`;
+  return kind === "posix" ? `open ${literal(path, kind)}` : `Invoke-Item ${literal(path, kind)}`;
 }
 
 /**
@@ -403,8 +425,9 @@ export function installUpdateCommand(
 ): string {
   const name = quote(asset, kind);
   const download = `gh release download ${quote(tag, kind)} --repo ${quote(repo, kind)} --pattern ${name}`;
-  if (kind === "powershell") {
-    return `${download} --dir $env:TEMP --clobber; Start-Process (Join-Path $env:TEMP ${name})`;
+  if (kind !== "posix") {
+    const file = literal(asset, kind);
+    return `${download} --dir $env:TEMP --clobber; Start-Process (Join-Path $env:TEMP ${file})`;
   }
   // A release carries a Windows installer and nothing else, so the POSIX line
   // stops at the download rather than pretending it can run what it fetched.

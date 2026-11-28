@@ -9,6 +9,8 @@ import {
   fixChecksCommand,
   fixIssueCommand,
   isClaudeWorktree,
+  openFileCommand,
+  openUrlCommand,
   quote,
   reviewCommand,
   shellKind,
@@ -48,6 +50,30 @@ describe("quote", () => {
     expect(quote("It’s", "posix")).toBe("'It’s'");
   });
 
+  // The expected lines match a rule run through Windows PowerShell 5.1: each
+  // reaches the program as the one argument named, give or take an added space.
+  it.each([
+    ['Revert "Add a thing": more', `'Revert \\"Add a thing\\": more'`],
+    ['say \\"hi\\"', `'say \\\\\\"hi\\\\\\"'`],
+    ['a"b', `'a\\"b'`],
+    ["C:\\Some Folder\\", `'C:\\Some Folder\\\\'`],
+    ["trailing\\", `'trailing\\'`],
+    ['"two words"', `'\\"two words\\" '`],
+    ['"a b', `' \\"a b'`],
+  ])("escapes %s for Windows PowerShell, which does not", (value, typed) => {
+    expect(quote(value, "powershell")).toBe(typed);
+  });
+
+  it("leaves a double quote alone for PowerShell 7 and POSIX", () => {
+    expect(quote('say "hi"', "pwsh")).toBe(`'say "hi"'`);
+    expect(quote('say "hi"', "posix")).toBe(`'say "hi"'`);
+  });
+
+  it("hands a cmdlet the text untouched", () => {
+    expect(openFileCommand('a "b"', "powershell")).toBe(`Invoke-Item 'a "b"'`);
+    expect(openUrlCommand('https://h/?q="x y"', "powershell")).toBe(`Start-Process 'https://h/?q="x y"'`);
+  });
+
   it("expands nothing: a dollar and a backtick come through as typed", () => {
     expect(quote("$env:TEMP `x", "powershell")).toBe("'$env:TEMP `x'");
     expect(quote("$HOME", "posix")).toBe("'$HOME'");
@@ -57,7 +83,7 @@ describe("quote", () => {
 describe("shellKind", () => {
   it("reads the shell from the last path component", () => {
     expect(shellKind("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")).toBe("powershell");
-    expect(shellKind("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("powershell");
+    expect(shellKind("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("pwsh");
     expect(shellKind("/bin/bash")).toBe("posix");
     expect(shellKind(undefined)).toBe("powershell");
   });
@@ -130,10 +156,10 @@ describe("fixIssueCommand", () => {
     );
   });
 
-  it("sends no double quote through PowerShell, which would split the prompt there", () => {
-    const command = fixIssueCommand(8, 'Revert "Add a thing"', "powershell");
-    expect(command).not.toContain('"');
-    expect(command).toContain("Fix issue #8: Revert ''Add a thing''.");
+  it("escapes a double quote, which would split the prompt in Windows PowerShell", () => {
+    expect(fixIssueCommand(8, 'Revert "Add a thing"', "powershell")).toContain(
+      'Fix issue #8: Revert \\"Add a thing\\".',
+    );
   });
 
   it("quotes a title with an apostrophe for the shell it is typed into", () => {
@@ -167,7 +193,9 @@ describe("fixChecksCommand", () => {
   });
 
   it("sends a revert's quoted title through PowerShell in one piece", () => {
-    expect(fixChecksCommand({ ...pr, title: 'Revert "Speed up CI"' }, "powershell")).not.toContain('"');
+    expect(fixChecksCommand({ ...pr, title: 'Revert "Speed up CI"' }, "powershell")).toContain(
+      'Revert \\"Speed up CI\\".',
+    );
   });
 });
 
