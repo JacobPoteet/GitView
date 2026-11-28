@@ -6,8 +6,11 @@ import {
   clonePath,
   commitCommand,
   discardCommands,
+  fixChecksCommand,
   fixIssueCommand,
   isClaudeWorktree,
+  openFileCommand,
+  openUrlCommand,
   quote,
   reviewCommand,
   shellKind,
@@ -47,6 +50,30 @@ describe("quote", () => {
     expect(quote("It’s", "posix")).toBe("'It’s'");
   });
 
+  // The expected lines match a rule run through Windows PowerShell 5.1: each
+  // reaches the program as the one argument named, give or take an added space.
+  it.each([
+    ['Revert "Add a thing": more', `'Revert \\"Add a thing\\": more'`],
+    ['say \\"hi\\"', `'say \\\\\\"hi\\\\\\"'`],
+    ['a"b', `'a\\"b'`],
+    ["C:\\Some Folder\\", `'C:\\Some Folder\\\\'`],
+    ["trailing\\", `'trailing\\'`],
+    ['"two words"', `'\\"two words\\" '`],
+    ['"a b', `' \\"a b'`],
+  ])("escapes %s for Windows PowerShell, which does not", (value, typed) => {
+    expect(quote(value, "powershell")).toBe(typed);
+  });
+
+  it("leaves a double quote alone for PowerShell 7 and POSIX", () => {
+    expect(quote('say "hi"', "pwsh")).toBe(`'say "hi"'`);
+    expect(quote('say "hi"', "posix")).toBe(`'say "hi"'`);
+  });
+
+  it("hands a cmdlet the text untouched", () => {
+    expect(openFileCommand('a "b"', "powershell")).toBe(`Invoke-Item 'a "b"'`);
+    expect(openUrlCommand('https://h/?q="x y"', "powershell")).toBe(`Start-Process 'https://h/?q="x y"'`);
+  });
+
   it("expands nothing: a dollar and a backtick come through as typed", () => {
     expect(quote("$env:TEMP `x", "powershell")).toBe("'$env:TEMP `x'");
     expect(quote("$HOME", "posix")).toBe("'$HOME'");
@@ -56,7 +83,7 @@ describe("quote", () => {
 describe("shellKind", () => {
   it("reads the shell from the last path component", () => {
     expect(shellKind("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")).toBe("powershell");
-    expect(shellKind("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("powershell");
+    expect(shellKind("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("pwsh");
     expect(shellKind("/bin/bash")).toBe("posix");
     expect(shellKind(undefined)).toBe("powershell");
   });
@@ -129,9 +156,45 @@ describe("fixIssueCommand", () => {
     );
   });
 
+  it("escapes a double quote, which would split the prompt in Windows PowerShell", () => {
+    expect(fixIssueCommand(8, 'Revert "Add a thing"', "powershell")).toContain(
+      'Fix issue #8: Revert \\"Add a thing\\".',
+    );
+  });
+
   it("quotes a title with an apostrophe for the shell it is typed into", () => {
     expect(fixIssueCommand(7, "Doesn't build", "posix")).toBe(
       "claude 'Fix issue #7: Doesn'\\''t build. Read it with gh issue view 7 for the full description and comments.'",
+    );
+  });
+});
+
+describe("fixChecksCommand", () => {
+  const run = (state: "SUCCESS" | "FAILURE", runId: number | null) => ({
+    name: "ci",
+    state,
+    url: null,
+    runId,
+  });
+  const pr = { number: 12, title: "Speed up CI", headRef: "ci/cache", checkRuns: [] };
+
+  it("names the branch and one log command per failed run", () => {
+    const checkRuns = [run("FAILURE", 100), run("FAILURE", 100), run("SUCCESS", 200), run("FAILURE", 300)];
+    expect(fixChecksCommand({ ...pr, checkRuns }, "powershell")).toBe(
+      "claude 'Fix the failing checks on pull request #12: Speed up CI. Its branch is ci/cache. " +
+        "Run gh pr checks 12 to see what failed, and gh run view 100 --log-failed and gh run view 300 --log-failed for the logs.'",
+    );
+  });
+
+  it("stops at gh pr checks when the failure has no Actions run", () => {
+    expect(fixChecksCommand({ ...pr, headRef: null, checkRuns: [run("FAILURE", null)] }, "posix")).toBe(
+      "claude 'Fix the failing checks on pull request #12: Speed up CI. Run gh pr checks 12 to see what failed.'",
+    );
+  });
+
+  it("sends a revert's quoted title through PowerShell in one piece", () => {
+    expect(fixChecksCommand({ ...pr, title: 'Revert "Speed up CI"' }, "powershell")).toContain(
+      'Revert \\"Speed up CI\\".',
     );
   });
 });

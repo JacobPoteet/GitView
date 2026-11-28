@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   byNeed,
   byRepo,
+  checksFailed,
   checkTone,
   headStatus,
   closedBy,
@@ -45,6 +46,37 @@ function item(over: Partial<InboxItem>): InboxItem {
     ...over,
   };
 }
+
+describe("checksFailed", () => {
+  const run = (state: "SUCCESS" | "FAILURE" | "PENDING" | "CANCELLED") => ({
+    name: "ci",
+    state,
+    url: null,
+    runId: 1,
+  });
+
+  it("reads a red rollup, with or without a run to name", () => {
+    expect(checksFailed(item({ checks: "FAILURE" }))).toBe(true);
+    expect(checksFailed(item({ checks: "ERROR" }))).toBe(true);
+  });
+
+  it("counts a job that failed while another is still running", () => {
+    expect(
+      checksFailed(item({ checks: "PENDING", checkRuns: [run("PENDING"), run("FAILURE")] })),
+    ).toBe(true);
+  });
+
+  it("leaves a green, running, cancelled or checkless pull request alone", () => {
+    expect(checksFailed(item({ checks: "SUCCESS", checkRuns: [run("SUCCESS")] }))).toBe(false);
+    expect(checksFailed(item({ checks: "PENDING", checkRuns: [run("PENDING")] }))).toBe(false);
+    expect(checksFailed(item({ checks: null, checkRuns: [run("CANCELLED")] }))).toBe(false);
+    expect(checksFailed(item({ checks: null }))).toBe(false);
+  });
+
+  it("is never true of an issue", () => {
+    expect(checksFailed(item({ kind: "issue", checks: "FAILURE" }))).toBe(false);
+  });
+});
 
 describe("itemKey", () => {
   it("is stable across refreshes and tells a PR from an issue with the same number", () => {

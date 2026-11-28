@@ -27,6 +27,21 @@ export function claudeId(repoPath: string): string {
   return repoPath + CLAUDE;
 }
 
+/**
+ * Where a `claude '…'` line goes: the repository's Claude tab, or nowhere in
+ * particular, which leaves it to `pickShell`. The tab qualifies while it is on
+ * and at a prompt. With a Claude already running in it, the line would arrive
+ * as a message to that conversation.
+ */
+export function agentTab(
+  repoPath: string,
+  enabled: boolean,
+  busy: (id: string) => boolean,
+): string | undefined {
+  const id = claudeId(repoPath);
+  return enabled && !busy(id) ? id : undefined;
+}
+
 /** Whether this session is a repository's Claude tab. */
 export function isClaude(id: string): boolean {
   return id.endsWith(CLAUDE);

@@ -16,6 +16,7 @@ import { NewPullRequest } from "./inbox/NewPullRequest";
 import {
   byNeed,
   byRepo,
+  checksFailed,
   closedBy,
   groupSize,
   itemKey,
@@ -25,7 +26,7 @@ import {
   type Mode,
 } from "../lib/inbox";
 import { settings, updateSettings } from "../lib/settings";
-import { fixIssueCommand, type ShellKind } from "../lib/shell";
+import { fixChecksCommand, fixIssueCommand, type ShellKind } from "../lib/shell";
 import {
   relativeTime,
   type GhStatus,
@@ -58,7 +59,7 @@ interface Props {
    * Types a command into that repository's shell, the way every action does.
    * `toClaude` asks for its Claude tab rather than the usual free shell, for
    * the one button that starts Claude rather than typing a plain `gh` line;
-   * with the Claude tab setting off it falls back to the normal free shell.
+   * with the Claude tab off or already running one, it takes a free shell.
    */
   onCommand: (path: string, command: string, typeOnly?: boolean, toClaude?: boolean) => void;
   /**
@@ -189,6 +190,12 @@ function Row({
   // clicked it for. An issue's row used to open the repository instead, which
   // closed the pane under you; the repository is still on the right-click.
   const pr = item.kind === "pr";
+  // An issue is always work to start. A pull request is once a check fails.
+  const agent = !pr
+    ? fixIssueCommand(item.number, item.title, shell)
+    : checksFailed(item)
+      ? fixChecksCommand(item, shell)
+      : null;
   const deskTitle = open
     ? pr
       ? "Hide the checks"
@@ -249,19 +256,12 @@ function Row({
               Check out
             </button>
           )}
-          {!pr && (
+          {agent && (
             <button
               className="btn tiny"
               aria-label={`Start an agent on #${item.number} in ${item.repoName}`}
-              title={`${fixIssueCommand(item.number, item.title, shell)}\n\nTyped into ${item.repoName}'s Claude tab, or a free shell there if that tab is off. Shift-click to type it without running it.`}
-              onClick={(event) =>
-                onCommand(
-                  item.repoPath,
-                  fixIssueCommand(item.number, item.title, shell),
-                  event.shiftKey,
-                  true,
-                )
-              }
+              title={`${agent}\n\nTyped into ${item.repoName}'s Claude tab, or a free shell there if that tab is off or already running. Shift-click to type it without running it.`}
+              onClick={(event) => onCommand(item.repoPath, agent, event.shiftKey, true)}
             >
               Start Agent
             </button>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentTab,
   claudeId,
   isClaude,
   nextSessionId,
@@ -51,6 +52,23 @@ describe("session ids", () => {
     expect(nextSessionId(repo, [repo, claude])).toBe(`${repo}#2`);
   });
 
+});
+
+describe("where Start Agent types", () => {
+  const claude = claudeId(repo);
+  const idle = () => false;
+
+  it("takes the Claude tab while it is on and at its prompt", () => {
+    expect(agentTab(repo, true, idle)).toBe(claude);
+  });
+
+  it("leaves a tab with Claude already running in it alone", () => {
+    expect(agentTab(repo, true, (id) => id === claude)).toBeUndefined();
+  });
+
+  it("has no tab to name with the setting off", () => {
+    expect(agentTab(repo, false, idle)).toBeUndefined();
+  });
 });
 
 describe("the shell a command lands in", () => {

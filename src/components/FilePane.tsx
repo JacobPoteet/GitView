@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import type { Blame, BlameHunk, FileDiff, FileTarget } from "../lib/types";
-import { openFileCommand, quote, type ShellKind } from "../lib/shell";
+import { literal, openFileCommand, type ShellKind } from "../lib/shell";
 import DiffHunks from "./DiffHunks";
 import PaneNote from "./PaneNote";
 import CloseButton from "./CloseButton";
@@ -198,7 +198,7 @@ export default function FilePane({
             diff={shown}
             whole
             imageSource={{ repoPath: target.repoPath, staged: false, sha: null }}
-            restCommand={`${shell === "powershell" ? "Get-Content" : "cat"} ${quote(target.file, shell)}`}
+            restCommand={`${shell === "posix" ? "cat" : "Get-Content"} ${literal(target.file, shell)}`}
             emptyNote="This file is not on disk."
             blame={blameOn ? blameLines : undefined}
             onBlameCommit={(commit) => onOpenCommit({ ...commit, file: target.file })}

@@ -128,5 +128,5 @@ export function keepSideCommand(side: "ours" | "theirs", file: string, shell: Sh
   const arg = quote(file, shell);
   const checkout = `git checkout --${side} -- ${arg}`;
   const add = `git add -- ${arg}`;
-  return shell === "powershell" ? `${checkout}; if ($?) { ${add} }` : `${checkout} && ${add}`;
+  return shell === "posix" ? `${checkout} && ${add}` : `${checkout}; if ($?) { ${add} }`;
 }

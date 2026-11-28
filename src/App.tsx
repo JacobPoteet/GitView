@@ -85,7 +85,14 @@ import {
   FOCUS_REFRESH_GAP_MS,
 } from "./lib/settings";
 import { chordOf, repoChord } from "./lib/keys";
-import { claudeId, isClaude, pickShell, sessionLabel, sessionNumber, sessionRepo } from "./lib/sessions";
+import {
+  agentTab,
+  isClaude,
+  pickShell,
+  sessionLabel,
+  sessionNumber,
+  sessionRepo,
+} from "./lib/sessions";
 import { copyText } from "./lib/clipboard";
 import {
   discardCommands,
@@ -2435,12 +2442,12 @@ ${keeps} The commits above it are no longer on ${selected.branch}, and git reflo
         // the third of the column under it, so the output is in view, and a
         // merge that closed the inbox left you reopening it to see the row go.
         setSelectedPath(path);
-        // "Fix with Claude" wants that repository's Claude tab, the same `to`
-        // a click on the tab itself sets. With the tab off there is none to
-        // send it to, so it falls back to the usual free-shell choice.
+        // "Start Agent" wants that repository's Claude tab, the same `to`
+        // a click on the tab itself sets. With the tab off, or a Claude
+        // already running in it, it takes the usual free-shell choice.
         setPendingCommand({
           path,
-          to: toClaude && claudeTab ? claudeId(path) : undefined,
+          to: toClaude ? agentTab(path, claudeTab, isBusy) : undefined,
           command,
           typeOnly,
         });
