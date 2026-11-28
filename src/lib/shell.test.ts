@@ -129,6 +129,12 @@ describe("fixIssueCommand", () => {
     );
   });
 
+  it("sends no double quote through PowerShell, which would split the prompt there", () => {
+    const command = fixIssueCommand(8, 'Revert "Add a thing"', "powershell");
+    expect(command).not.toContain('"');
+    expect(command).toContain("Fix issue #8: Revert ''Add a thing''.");
+  });
+
   it("quotes a title with an apostrophe for the shell it is typed into", () => {
     expect(fixIssueCommand(7, "Doesn't build", "posix")).toBe(
       "claude 'Fix issue #7: Doesn'\\''t build. Read it with gh issue view 7 for the full description and comments.'",

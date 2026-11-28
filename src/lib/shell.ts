@@ -315,7 +315,19 @@ export function rerunCommand(runId: number): string {
  */
 export function fixIssueCommand(number: number, title: string, kind: ShellKind): string {
   const prompt = `Fix issue #${number}: ${title}. Read it with gh issue view ${number} for the full description and comments.`;
-  return `claude ${quote(prompt, kind)}`;
+  return claudeCommandFor(prompt, kind);
+}
+
+/**
+ * `claude` with a seeded prompt.
+ *
+ * PowerShell 5.1 does not escape a double quote on its way to a native program,
+ * so a title like `Revert "Add a thing"` reached claude as three arguments. It
+ * is prose in a prompt, so a single quote says the same thing and arrives whole.
+ */
+function claudeCommandFor(prompt: string, kind: ShellKind): string {
+  const safe = kind === "powershell" ? prompt.replace(/"/g, "'") : prompt;
+  return `claude ${quote(safe, kind)}`;
 }
 
 /**
