@@ -196,6 +196,15 @@ export function checkTone(state: InboxItem["checks"] | CheckRun["state"]): "ok" 
 }
 
 /**
+ * Whether a pull request has a check to fix. The rollup reads pending while
+ * anything is still running, so one job that has already failed counts too.
+ */
+export function checksFailed(item: Pick<InboxItem, "kind" | "checks" | "checkRuns">): boolean {
+  if (item.kind !== "pr") return false;
+  return checkTone(item.checks) === "bad" || item.checkRuns.some((run) => run.state === "FAILURE");
+}
+
+/**
  * The one thing the header says about the branch's pull request, beside its
  * number. A pull request has three facts worth a badge (draft, review, checks)
  * and the header used to draw all of them, in a row that also holds the branch

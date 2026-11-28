@@ -13,7 +13,7 @@
  * text a person can read before it runs.
  */
 
-import type { MergeMethod, Operation } from "./types";
+import type { InboxItem, MergeMethod, Operation } from "./types";
 
 export type ShellKind = "powershell" | "posix";
 
@@ -315,6 +315,31 @@ export function rerunCommand(runId: number): string {
  */
 export function fixIssueCommand(number: number, title: string, kind: ShellKind): string {
   const prompt = `Fix issue #${number}: ${title}. Read it with gh issue view ${number} for the full description and comments.`;
+  return claudeCommandFor(prompt, kind);
+}
+
+/**
+ * Starting Claude on a pull request with failing checks, as one line.
+ *
+ * The logs stay on GitHub for the reason an issue's body does: the prompt
+ * names the commands that read them, one `gh run view` per failed run. A
+ * status context has no run, and `gh pr checks` links to it.
+ */
+export function fixChecksCommand(
+  pr: Pick<InboxItem, "number" | "title" | "headRef" | "checkRuns">,
+  kind: ShellKind,
+): string {
+  const runs = new Set(
+    pr.checkRuns.filter((run) => run.state === "FAILURE" && run.runId !== null).map((run) => run.runId),
+  );
+  const logs = [...runs].map((id) => `gh run view ${id} --log-failed`);
+  const prompt = [
+    `Fix the failing checks on pull request #${pr.number}: ${pr.title}.`,
+    pr.headRef && `Its branch is ${pr.headRef}.`,
+    `Run gh pr checks ${pr.number} to see what failed${logs.length ? `, and ${logs.join(" and ")} for the logs` : ""}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return claudeCommandFor(prompt, kind);
 }
 
