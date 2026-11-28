@@ -2739,8 +2739,11 @@ div.setting-row {
 
 /* ------------------------------------------------------------ branch menu */
 
+/* A flex box so the button inside can shrink with it. As a block, the menu
+   shrank and the button spilled out under the header's buttons. */
 .branch-menu {
   position: relative;
+  display: flex;
   min-width: 0;
 }
 
@@ -2751,6 +2754,7 @@ div.setting-row {
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
+  min-width: 0;
   max-width: 260px;
   padding: 0 4px;
   margin: 0 -4px;
@@ -2760,7 +2764,18 @@ div.setting-row {
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
+}
+
+/* The ellipsis sits on the text itself: a flex container does not draw one for
+   a bare text node. */
+.branch-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.branch-count {
+  flex: none;
 }
 
 /* Accent means "opens something" in this header: the branch list, the history,
@@ -3758,9 +3773,13 @@ button.inbox-check-name.link:hover {
   flex-wrap: wrap;
 }
 
+/* Wraps inside its own share of the row. Left at nowrap, the sentence ran on
+   under the buttons beside it. The basis is what makes the buttons wrap below
+   it on a narrow row, rather than the sentence going one word per line. */
 .inbox-desk-actions > .inbox-when {
-  flex: 1;
+  flex: 1 1 16em;
   min-width: 0;
+  white-space: normal;
 }
 
 .inbox-method {
@@ -4097,9 +4116,37 @@ button.inbox-check-name.link:hover {
 }
 
 /* The pull request for the branch on screen, when the inbox has found one. */
+/* When the title runs out of room, the branch name gives way first, then the
+   counts, then the pull request chip, then the repository name. Every piece
+   clips inside its own box, so nothing spills under the buttons beside it.
+   Shrinking is weighted by width, hence weights this far apart. */
+.repo-title > * {
+  min-width: 0;
+}
+
+.repo-title .branch-menu {
+  flex-shrink: 1000;
+}
+
+.repo-title .head-stats {
+  flex-shrink: 20;
+}
+
+.repo-title h1 {
+  flex-shrink: 0.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.head-pr {
+  flex-shrink: 5;
+  overflow: hidden;
+}
+
 .head-pr {
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   gap: 5px;
   margin-left: 8px;
   padding: 1px 7px;
