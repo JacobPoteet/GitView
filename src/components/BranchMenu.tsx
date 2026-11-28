@@ -186,9 +186,9 @@ Shift-click types ${review}.`,
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={`${count} local ${count === 1 ? "branch" : "branches"}, measured against ${base}`}
+        title={`${repo.branch}\n${count} local ${count === 1 ? "branch" : "branches"}, measured against ${base}`}
       >
-        {repo.branch}
+        <span className="branch-text">{repo.branch}</span>
         {count > 1 && <span className="branch-count">{count}</span>}
       </button>
 
