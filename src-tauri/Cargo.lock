@@ -1230,6 +1230,7 @@ dependencies = [
  "git2",
  "parking_lot",
  "portable-pty",
+ "quick-xml",
  "rusqlite",
  "serde",
  "serde_json",

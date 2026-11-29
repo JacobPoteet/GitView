@@ -5,6 +5,8 @@
 //! repository happens to hold and proposes the commands it implies. Anything
 //! discovery misses gets saved by hand and lives in the database, see `cache.rs`.
 
+use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -238,7 +240,7 @@ fn dotnet_tasks(repo: &Path, out: &mut Vec<Task>) {
         let lower = name.to_lowercase();
         if lower.ends_with(".csproj") {
             has_csproj = true;
-        } else if lower.ends_with(".sln") {
+        } else if lower.ends_with(".sln") || lower.ends_with(".slnx") {
             solutions.push(name);
         }
     }
@@ -261,16 +263,23 @@ fn dotnet_tasks(repo: &Path, out: &mut Vec<Task>) {
         out.push(Task::new("dotnet", "test", "dotnet test".to_string()));
     } else {
         for solution in &solutions {
+            // `dotnet sln migrate` leaves `App.sln` beside the new `App.slnx`.
             let stem = file_stem(solution);
+            let shared = solutions
+                .iter()
+                .filter(|other| file_stem(other).eq_ignore_ascii_case(&stem))
+                .count()
+                > 1;
+            let label = if shared { solution } else { &stem };
             let arg = shell_arg(solution);
             out.push(Task::new(
                 "dotnet",
-                &format!("build {stem}"),
+                &format!("build {label}"),
                 format!("dotnet build {arg}"),
             ));
             out.push(Task::new(
                 "dotnet",
-                &format!("test {stem}"),
+                &format!("test {label}"),
                 format!("dotnet test {arg}"),
             ));
         }
@@ -280,7 +289,7 @@ fn dotnet_tasks(repo: &Path, out: &mut Vec<Task>) {
         let Some(contents) = read(repo, solution) else {
             continue;
         };
-        for project in solution_projects(&contents) {
+        for project in solution_projects(solution, &contents) {
             let name = format!("run {}", file_stem(&project));
             // Two solutions often list the same project.
             if out.iter().any(|task| task.id == format!("dotnet:{name}")) {
@@ -295,21 +304,56 @@ fn dotnet_tasks(repo: &Path, out: &mut Vec<Task>) {
     }
 }
 
-/// The `.csproj` paths a solution lists, with forward slashes. Each project line reads
+/// The `.csproj` paths a solution lists, with forward slashes. The file's extension says which of
+/// the two formats it holds.
+fn solution_projects(name: &str, contents: &str) -> Vec<String> {
+    let paths = if name.to_lowercase().ends_with(".slnx") {
+        slnx_paths(contents)
+    } else {
+        sln_paths(contents)
+    };
+    paths
+        .into_iter()
+        .filter(|path| path.to_lowercase().ends_with(".csproj"))
+        .map(|path| path.replace('\\', "/"))
+        .collect()
+}
+
+/// Each project line of a `.sln` reads
 /// `Project("{type}") = "Name", "path\to\Name.csproj", "{guid}"`; a solution folder has the same
 /// shape with its name for a path, so it falls out on the extension.
-fn solution_projects(solution: &str) -> Vec<String> {
+fn sln_paths(solution: &str) -> Vec<String> {
     solution
         .lines()
         .filter(|line| line.trim_start().starts_with("Project("))
         .filter_map(|line| {
             let (_, rest) = line.split_once('=')?;
-            let path = rest.split('"').nth(3)?;
-            path.to_lowercase()
-                .ends_with(".csproj")
-                .then(|| path.replace('\\', "/"))
+            rest.split('"').nth(3).map(str::to_string)
         })
         .collect()
+}
+
+/// The `Path` of every `<Project>` in a `.slnx`, at the top level or inside a `<Folder>`. Reading
+/// stops where the XML breaks.
+fn slnx_paths(solution: &str) -> Vec<String> {
+    let mut reader = Reader::from_str(solution);
+    let mut paths = Vec::new();
+    loop {
+        match reader.read_event() {
+            // A project with settings of its own has children; one without closes itself.
+            Ok(Event::Start(element) | Event::Empty(element))
+                if element.name().as_ref() == "Project" =>
+            {
+                if let Ok(Some(path)) = element.try_get_attribute("Path") {
+                    if let Ok(value) = path.normalized_value(XmlVersion::Implicit1_0) {
+                        paths.push(value.into_owned());
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return paths,
+            Ok(_) => {}
+        }
+    }
 }
 
 /// An `Exe` or `WinExe` that is not a test project. A test project can be an `Exe` too, since
@@ -642,6 +686,79 @@ mod tests {
                     "dotnet:run Server",
                     "dotnet run --project src/Server/Server.csproj"
                 ),
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What `dotnet new sln` can write since .NET 9: projects at the top level or in folders, one
+    /// with settings nested inside it, and here a byte order mark and an escaped path.
+    #[test]
+    fn a_slnx_root_runs_each_runnable_project() {
+        let dir = scratch_dir("dotnet-slnx");
+        write(
+            &dir,
+            "Fleet.slnx",
+            concat!(
+                "\u{feff}<Solution>\r\n",
+                "  <!-- <Project Path=\"old/Old.csproj\" /> -->\r\n",
+                "  <Folder Name=\"/src/\">\r\n",
+                "    <Project Path=\"src/Fleet.Core/Fleet.Core.csproj\" />\r\n",
+                "    <Project Path=\"src\\Fleet.Cli\\Fleet.Cli.csproj\">\r\n",
+                "      <Platform Solution=\"*|x64\" Project=\"x64\" />\r\n",
+                "    </Project>\r\n",
+                "  </Folder>\r\n",
+                "  <Project Path=\"R&amp;D/Fleet Desk.csproj\" />\r\n",
+                "</Solution>\r\n",
+            ),
+        );
+        write(&dir, "old/Old.csproj", EXE);
+        write(&dir, "src/Fleet.Core/Fleet.Core.csproj", LIBRARY);
+        write(&dir, "src/Fleet.Cli/Fleet.Cli.csproj", EXE);
+        write(&dir, "R&D/Fleet Desk.csproj", WINEXE);
+
+        assert_eq!(
+            dotnet_from(&dir),
+            pairs(&[
+                ("dotnet:build", "dotnet build"),
+                ("dotnet:test", "dotnet test"),
+                (
+                    "dotnet:run Fleet.Cli",
+                    "dotnet run --project src/Fleet.Cli/Fleet.Cli.csproj"
+                ),
+                (
+                    "dotnet:run Fleet Desk",
+                    "dotnet run --project \"R&D/Fleet Desk.csproj\""
+                ),
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A migrated solution keeps both files under one stem, so the file name tells the ids apart.
+    #[test]
+    fn solutions_sharing_a_stem_are_named_by_file() {
+        let dir = scratch_dir("dotnet-migrated");
+        write(
+            &dir,
+            "App.sln",
+            &solution(&[("App", "src\\App\\App.csproj")]),
+        );
+        write(
+            &dir,
+            "App.slnx",
+            "<Solution>\n  <Project Path=\"src/App/App.csproj\" />\n</Solution>\n",
+        );
+        write(&dir, "src/App/App.csproj", EXE);
+
+        assert_eq!(
+            dotnet_from(&dir),
+            pairs(&[
+                ("dotnet:build App.sln", "dotnet build App.sln"),
+                ("dotnet:test App.sln", "dotnet test App.sln"),
+                ("dotnet:build App.slnx", "dotnet build App.slnx"),
+                ("dotnet:test App.slnx", "dotnet test App.slnx"),
+                ("dotnet:run App", "dotnet run --project src/App/App.csproj"),
             ])
         );
         let _ = std::fs::remove_dir_all(&dir);
