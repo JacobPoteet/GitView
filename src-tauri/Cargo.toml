@@ -23,6 +23,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Reads `gitview.toml`. Never writes it, so no `display`.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# Reads the project paths in a `.slnx`. Tauri already builds it.
+quick-xml = "0.42"
 
 # Reads only. Network operations go through git.exe, see the Git Layer note in the wiki.
 git2 = { version = "0.19", default-features = false }
