@@ -228,49 +228,46 @@ fn python_tasks(repo: &Path, out: &mut Vec<Task>) {
     }
 }
 
-/// A project at the root takes the bare commands. A solution root builds and tests bare too, but
-/// `dotnet run` there finds no project and fails, so each runnable project the solution lists gets
-/// a `dotnet run --project` of its own. `dotnet build` refuses a folder holding two solutions, so
-/// with more than one at the root every command names its solution.
+/// Bare `dotnet build`, `run` and `test` work only when MSBuild finds one file to pick. Measured
+/// with the 9.0 SDK: one project at the root, alone or beside one solution of the same name, takes
+/// all three bare. One solution and no project builds and tests bare, but `dotnet run` finds no
+/// project there, so each runnable project the solution lists gets a `dotnet run --project`.
+/// Anything more at the root (two solutions, a project beside a differently named solution, two
+/// projects) stops bare `build` and `test` at MSB1011, so each command names its file: the
+/// solutions when there are any, else the projects. Bare `run` still works beside any number of
+/// solutions while the root holds one project; two projects need `--project`.
 fn dotnet_tasks(repo: &Path, out: &mut Vec<Task>) {
+    let mut projects = Vec::new();
     let mut solutions = Vec::new();
-    let mut has_csproj = false;
     for entry in std::fs::read_dir(repo).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         let lower = name.to_lowercase();
         if lower.ends_with(".csproj") {
-            has_csproj = true;
+            projects.push(name);
         } else if lower.ends_with(".sln") || lower.ends_with(".slnx") {
             solutions.push(name);
         }
     }
-
-    if has_csproj {
-        for (name, command) in [
-            ("build", "dotnet build"),
-            ("run", "dotnet run"),
-            ("test", "dotnet test"),
-        ] {
-            out.push(Task::new("dotnet", name, command.to_string()));
-        }
-        return;
-    }
-
     // `read_dir` promises no order, and the list should not reshuffle between scans.
+    projects.sort();
     solutions.sort();
-    if let [_] = solutions.as_slice() {
+
+    let bare = match (projects.as_slice(), solutions.as_slice()) {
+        ([_], []) | ([], [_]) => true,
+        ([project], [solution]) => file_stem(project).eq_ignore_ascii_case(&file_stem(solution)),
+        _ => false,
+    };
+
+    if bare {
         out.push(Task::new("dotnet", "build", "dotnet build".to_string()));
+        if let [_] = projects.as_slice() {
+            out.push(Task::new("dotnet", "run", "dotnet run".to_string()));
+        }
         out.push(Task::new("dotnet", "test", "dotnet test".to_string()));
-    } else {
+    } else if !solutions.is_empty() {
         for solution in &solutions {
             // `dotnet sln migrate` leaves `App.sln` beside the new `App.slnx`.
-            let stem = file_stem(solution);
-            let shared = solutions
-                .iter()
-                .filter(|other| file_stem(other).eq_ignore_ascii_case(&stem))
-                .count()
-                > 1;
-            let label = if shared { solution } else { &stem };
+            let label = file_label(solution, &solutions);
             let arg = shell_arg(solution);
             out.push(Task::new(
                 "dotnet",
@@ -283,6 +280,37 @@ fn dotnet_tasks(repo: &Path, out: &mut Vec<Task>) {
                 format!("dotnet test {arg}"),
             ));
         }
+    } else {
+        for project in &projects {
+            let stem = file_stem(project);
+            let arg = shell_arg(project);
+            out.push(Task::new(
+                "dotnet",
+                &format!("build {stem}"),
+                format!("dotnet build {arg}"),
+            ));
+            if read(repo, project).is_some_and(|csproj| test_project(&csproj)) {
+                out.push(Task::new(
+                    "dotnet",
+                    &format!("test {stem}"),
+                    format!("dotnet test {arg}"),
+                ));
+            }
+        }
+    }
+
+    match projects.as_slice() {
+        [] => {}
+        [_] => {
+            if !bare {
+                out.push(Task::new("dotnet", "run", "dotnet run".to_string()));
+            }
+        }
+        _ => {
+            for project in &projects {
+                push_run(repo, project, out);
+            }
+        }
     }
 
     for solution in &solutions {
@@ -290,17 +318,44 @@ fn dotnet_tasks(repo: &Path, out: &mut Vec<Task>) {
             continue;
         };
         for project in solution_projects(solution, &contents) {
-            let name = format!("run {}", file_stem(&project));
-            // Two solutions often list the same project.
-            if out.iter().any(|task| task.id == format!("dotnet:{name}")) {
+            // A root project already has its run task, bare or named.
+            if projects
+                .iter()
+                .any(|root| root.eq_ignore_ascii_case(&project))
+            {
                 continue;
             }
-            if !read(repo, &project).is_some_and(|csproj| runnable(&csproj)) {
-                continue;
-            }
-            let command = format!("dotnet run --project {}", shell_arg(&project));
-            out.push(Task::new("dotnet", &name, command));
+            push_run(repo, &project, out);
         }
+    }
+}
+
+/// A `dotnet run --project` task for a runnable project, once per name: two solutions often list
+/// the same project.
+fn push_run(repo: &Path, project: &str, out: &mut Vec<Task>) {
+    let name = format!("run {}", file_stem(project));
+    if out.iter().any(|task| task.id == format!("dotnet:{name}")) {
+        return;
+    }
+    if !read(repo, project).is_some_and(|csproj| runnable(&csproj)) {
+        return;
+    }
+    let command = format!("dotnet run --project {}", shell_arg(project));
+    out.push(Task::new("dotnet", &name, command));
+}
+
+/// The stem, or the whole file name when another file in the list shares the stem.
+fn file_label<'a>(name: &'a str, all: &[String]) -> std::borrow::Cow<'a, str> {
+    let stem = file_stem(name);
+    let shared = all
+        .iter()
+        .filter(|other| file_stem(other).eq_ignore_ascii_case(&stem))
+        .count()
+        > 1;
+    if shared {
+        std::borrow::Cow::Borrowed(name)
+    } else {
+        std::borrow::Cow::Owned(stem)
     }
 }
 
@@ -362,9 +417,13 @@ fn runnable(csproj: &str) -> bool {
     let text: String = csproj.to_lowercase().split_whitespace().collect();
     let executable = text.contains("<outputtype>exe</outputtype>")
         || text.contains("<outputtype>winexe</outputtype>");
-    let test = text.contains("microsoft.net.test.sdk")
-        || text.contains("<istestproject>true</istestproject>");
-    executable && !test
+    executable && !test_project(csproj)
+}
+
+/// References the test SDK or says `IsTestProject`, so `dotnet test` has something to run.
+fn test_project(csproj: &str) -> bool {
+    let text: String = csproj.to_lowercase().split_whitespace().collect();
+    text.contains("microsoft.net.test.sdk") || text.contains("<istestproject>true</istestproject>")
 }
 
 fn file_stem(path: &str) -> String {
@@ -759,6 +818,107 @@ mod tests {
                 ("dotnet:build App.slnx", "dotnet build App.slnx"),
                 ("dotnet:test App.slnx", "dotnet test App.slnx"),
                 ("dotnet:run App", "dotnet run --project src/App/App.csproj"),
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #208: bare `dotnet build` stops at MSB1011 beside a differently named solution, while bare
+    /// `dotnet run` still finds the one project. A project the solution lists below the root
+    /// gets a run task of its own.
+    #[test]
+    fn a_root_project_beside_another_solution_names_the_solution() {
+        let dir = scratch_dir("dotnet-project-other-solution");
+        write(&dir, "Tool.csproj", EXE);
+        write(
+            &dir,
+            "Other.sln",
+            &solution(&[
+                ("Tool", "Tool.csproj"),
+                ("Helper", "src\\Helper\\Helper.csproj"),
+            ]),
+        );
+        write(&dir, "src/Helper/Helper.csproj", EXE);
+
+        assert_eq!(
+            dotnet_from(&dir),
+            pairs(&[
+                ("dotnet:build Other", "dotnet build Other.sln"),
+                ("dotnet:test Other", "dotnet test Other.sln"),
+                ("dotnet:run", "dotnet run"),
+                (
+                    "dotnet:run Helper",
+                    "dotnet run --project src/Helper/Helper.csproj"
+                ),
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two solutions beside the project stop bare `build` too, even when all three share a stem.
+    #[test]
+    fn a_root_project_beside_a_migrated_solution_names_each_file() {
+        let dir = scratch_dir("dotnet-project-migrated");
+        write(&dir, "Tool.csproj", EXE);
+        write(&dir, "Tool.sln", &solution(&[("Tool", "Tool.csproj")]));
+        write(
+            &dir,
+            "Tool.slnx",
+            "<Solution>\n  <Project Path=\"Tool.csproj\" />\n</Solution>\n",
+        );
+
+        assert_eq!(
+            dotnet_from(&dir),
+            pairs(&[
+                ("dotnet:build Tool.sln", "dotnet build Tool.sln"),
+                ("dotnet:test Tool.sln", "dotnet test Tool.sln"),
+                ("dotnet:build Tool.slnx", "dotnet build Tool.slnx"),
+                ("dotnet:test Tool.slnx", "dotnet test Tool.slnx"),
+                ("dotnet:run", "dotnet run"),
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two projects and no solution: every command names its project, `test` goes only to the
+    /// test project and `run` only to the runnable one.
+    #[test]
+    fn two_root_projects_are_each_named() {
+        let dir = scratch_dir("dotnet-two-projects");
+        write(&dir, "App.csproj", EXE);
+        write(&dir, "App.Tests.csproj", TESTS);
+
+        assert_eq!(
+            dotnet_from(&dir),
+            pairs(&[
+                ("dotnet:build App.Tests", "dotnet build App.Tests.csproj"),
+                ("dotnet:test App.Tests", "dotnet test App.Tests.csproj"),
+                ("dotnet:build App", "dotnet build App.csproj"),
+                ("dotnet:run App", "dotnet run --project App.csproj"),
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two projects beside a solution build and test through the solution, and the root project
+    /// the solution lists gets one run task.
+    #[test]
+    fn two_root_projects_beside_a_solution_name_the_solution() {
+        let dir = scratch_dir("dotnet-two-projects-solution");
+        write(&dir, "App.csproj", EXE);
+        write(&dir, "App.Tests.csproj", TESTS);
+        write(
+            &dir,
+            "App.sln",
+            &solution(&[("App", "App.csproj"), ("App.Tests", "App.Tests.csproj")]),
+        );
+
+        assert_eq!(
+            dotnet_from(&dir),
+            pairs(&[
+                ("dotnet:build App", "dotnet build App.sln"),
+                ("dotnet:test App", "dotnet test App.sln"),
+                ("dotnet:run App", "dotnet run --project App.csproj"),
             ])
         );
         let _ = std::fs::remove_dir_all(&dir);
