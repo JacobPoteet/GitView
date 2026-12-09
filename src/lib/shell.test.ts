@@ -16,6 +16,7 @@ import {
   shellKind,
   tagCommand,
   validRefName,
+  withClaudeHooks,
 } from "./shell";
 
 describe("quote", () => {
@@ -273,6 +274,22 @@ describe("claudeCommand", () => {
   it("is bare claude without hooks and names the file with them", () => {
     expect(claudeCommand(null, "powershell")).toBe("claude");
     expect(claudeCommand("C:/d/h.json", "powershell")).toBe("claude --settings 'C:/d/h.json'");
+  });
+});
+
+describe("withClaudeHooks", () => {
+  it("puts the settings file after claude and keeps the prompt", () => {
+    expect(withClaudeHooks("claude 'Fix issue #4: Crash.'", "C:/d/h.json", "powershell")).toBe(
+      "claude --settings 'C:/d/h.json' 'Fix issue #4: Crash.'",
+    );
+  });
+
+  it("leaves the line alone without a file or without claude", () => {
+    expect(withClaudeHooks("claude 'Fix it.'", null, "powershell")).toBe("claude 'Fix it.'");
+    expect(withClaudeHooks("gh pr merge 3 --squash", "C:/d/h.json", "powershell")).toBe(
+      "gh pr merge 3 --squash",
+    );
+    expect(withClaudeHooks("claudette run", "C:/d/h.json", "powershell")).toBe("claudette run");
   });
 });
 

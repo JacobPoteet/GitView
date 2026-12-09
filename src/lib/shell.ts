@@ -443,6 +443,16 @@ export function claudeCommand(hooksFile: string | null, kind: ShellKind): string
 }
 
 /**
+ * A `claude <prompt>` line from the inbox, given the same `--settings` the
+ * Claude tab types, so a run Start Agent began reports through hooks too.
+ * Anything that does not start `claude` passes through untouched.
+ */
+export function withClaudeHooks(command: string, hooksFile: string | null, kind: ShellKind): string {
+  if (!hooksFile || !/^claude(\s|$)/.test(command)) return command;
+  return claudeCommand(hooksFile, kind) + command.slice("claude".length);
+}
+
+/**
  * The folder `git clone` would make for a URL, or null when there is no name
  * to be had from it.
  *
