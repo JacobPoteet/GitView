@@ -100,6 +100,7 @@ import {
   pushCommand,
   quote,
   claudeCommand,
+  withClaudeHooks,
   shellKind,
   tagCommand,
   validRefName,
@@ -2445,12 +2446,24 @@ ${keeps} The commits above it are no longer on ${selected.branch}, and git reflo
         // "Start Agent" wants that repository's Claude tab, the same `to`
         // a click on the tab itself sets. With the tab off, or a Claude
         // already running in it, it takes the usual free-shell choice.
-        setPendingCommand({
-          path,
-          to: toClaude ? agentTab(path, claudeTab, isBusy) : undefined,
-          command,
-          typeOnly,
-        });
+        const send = (line: string) =>
+          setPendingCommand({
+            path,
+            to: toClaude ? agentTab(path, claudeTab, isBusy) : undefined,
+            command: line,
+            typeOnly,
+          });
+        // With hooks on, Start Agent's line names the same settings file the
+        // Claude tab's does. If the file cannot be written the run still
+        // starts, on the title reader.
+        if (toClaude && settings().ai.claudeHooks) {
+          api.agentHooksFile().then(
+            (file) => send(withClaudeHooks(command, file, shell)),
+            () => send(command),
+          );
+        } else {
+          send(command);
+        }
         // Anything `gh` writes changes the next read. A line left at the
         // prompt has not been run, so it arms nothing.
         if (!typeOnly && command.startsWith("gh ")) armAfter(path, command);
