@@ -1,12 +1,11 @@
 # Working in this repository
 
-Follows the workflow standard in the user CLAUDE.md: squash merges, `/ship` to land a PR,
-`/release` to cut one, bugs fixed when found. Deviations are listed at the end.
+Follows the workflow standard in the user CLAUDE.md: squash merges, `/release` to cut a release,
+bugs fixed when found. Deviations are listed at the end.
 
 ## The wiki
 
-Documentation lives in the wiki, outside this repository, not in `docs/`. Its path is in the
-gitignored `.claude/wiki-path.local`.
+Documentation lives in the wiki, outside this repository, not in `docs/`.
 
 Before changing anything architectural, grep `GitView/Decision Log.md` for the area you are
 touching. Most choices here have a reason recorded there, including the options already ruled out.
@@ -80,7 +79,7 @@ each one covers: `terminal.md`, `git-actions.md`, `history-and-diff.md`, `state.
 | Every action names the command it runs | The GUI accelerates a habit of typing git rather than hiding it. Shift-click types instead of running |
 | No generated commit messages, no agent panel, no account, no telemetry | These are the features that made the tool being replaced feel bloated |
 | Numbers in the wiki are measurements | If a note states a timing or a count, it was measured. Mark a target as a target |
-| A pull request opens with one kind label at the least and an `area:` label for each part of the app it touches | A phase label dies with its phase; `area: graph` still says which wiki note owns the change three phases on. The kinds are the ones the issues use plus `release`, the areas follow the layout table above, and `gh label list` is the live vocabulary. Pass `--label` to `gh pr create` rather than labelling afterwards, and add a kind for every issue the PR closes. The wiki's `Operations/Wiki and PR Protocol.md` says what each label means |
+| A pull request opens with one kind label at the least and an `area:` label for each part of the app it touches | A phase label dies with its phase; `area: graph` still says which wiki note owns the change three phases on. The kinds are the ones the issues use plus `release`, and the areas follow the layout table above. Add a kind for every issue the PR closes. The wiki's `Operations/Wiki and PR Protocol.md` says what each label means |
 
 ## Cutting a release
 
@@ -108,10 +107,6 @@ npm test                               # TypeScript unit tests, vitest over src/
 cd src-tauri && cargo fmt --all        # CI checks this
 cd src-tauri && cargo run --example scan -- F:\GitHub
 ```
-
-`src-tauri/target` reaches several gigabytes within a day and cargo never prunes it. Deleting
-`target/debug` reclaims most of it and costs one cold rebuild. The wiki's
-`Operations/Local Development.md` has the measurement.
 
 The example is the fastest way to check the scanner against real repositories. It prints per-repo
 timings, which is where a slow project shows up.
